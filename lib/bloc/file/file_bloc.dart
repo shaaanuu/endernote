@@ -1,44 +1,45 @@
-import 'dart:io';
-
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../data/storage/storage_service.dart';
 import 'file_events.dart';
 import 'file_states.dart';
 
 class FileBloc extends Bloc<FileEvents, FileStates> {
-  FileBloc() : super(FileInitial()) {
-    on<LoadFiles>(
-      (event, emit) async {
-        emit(FileLoading());
-        try {
-          final List<FileSystemEntity> files =
-              // check if path exists
-              Directory(event.path).existsSync()
-                  ?
-                  // if yes, list its contents
-                  Directory(event.path).listSync()
-                  :
-                  // else, return empty list
-                  [];
+  FileBloc({
+    StorageService? storage,
+  })  : _storage = storage ?? StorageService(),
+        super(FileInitial()) {
+    on<LoadFiles>(_onLoadFiles);
+  }
 
-          // sorting, folders -> md -> others
-          files.sort((a, b) {
-            if (a is Directory && b is! Directory) return -1;
-            if (a is! Directory && b is Directory) return 1;
+  final StorageService _storage;
+  int _latestRequestId = 0;
 
-            final aMd = a.path.toLowerCase().endsWith('.md');
-            final bMd = b.path.toLowerCase().endsWith('.md');
-            if (aMd && !bMd) return -1;
-            if (!aMd && bMd) return 1;
+  Future<void> _onLoadFiles(
+    LoadFiles event,
+    Emitter<FileStates> emit,
+  ) async {
+    final requestId = ++_latestRequestId;
 
-            return a.path.toLowerCase().compareTo(b.path.toLowerCase());
-          });
+    emit(FileLoading());
 
-          emit(FileLoaded(files));
-        } catch (e) {
-          emit(FileError(e.toString()));
-        }
-      },
-    );
+    try {
+      final files = await _storage.listDirectory(event.directoryUri);
+
+      if (emit.isDone || requestId != _latestRequestId) return;
+
+      emit(FileLoaded(List.unmodifiable(files)));
+    } catch (error, stackTrace) {
+      if (emit.isDone || requestId != _latestRequestId) return;
+
+      addError(error, stackTrace);
+      emit(FileError(error.toString()));
+    }
+  }
+
+  @override
+  Future<void> close() {
+    _latestRequestId++;
+    return super.close();
   }
 }

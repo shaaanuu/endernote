@@ -1,8 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:iconsax_linear/iconsax_linear.dart';
 
+import '../../../data/storage/storage_entry.dart';
+import '../../../data/storage/storage_service.dart';
 import '../../theme/app_themes.dart';
 import 'edit_mode/edit_mode.dart';
 import 'preview_mode/preview_mode.dart';
@@ -10,56 +10,97 @@ import 'preview_mode/preview_mode.dart';
 class ScreenCanvas extends StatelessWidget {
   ScreenCanvas({super.key});
 
-  final ValueNotifier<bool> editOrPreview = ValueNotifier(true);
-  final ValueNotifier<String> filePathNotifier = ValueNotifier("");
-  final TextEditingController titleController = TextEditingController();
-  final FocusNode titleFocusNode = FocusNode();
+  final StorageService _storage = StorageService();
 
-  String _getNameWithoutExtension(String path) {
-    final base = path.split(Platform.pathSeparator).last;
-    return base.endsWith('.md') ? base.substring(0, base.length - 3) : base;
+  @override
+  Widget build(BuildContext context) {
+    final argument = ModalRoute.of(context)?.settings.arguments;
+
+    // New SAF-compatible route.
+    if (argument is StorageEntry) {
+      return _Canvas(entry: argument);
+    }
+
+    // Backwards compatibility for desktop routes passing paths.
+    if (argument is String) {
+      return FutureBuilder<StorageEntry?>(
+        future: _storage.stat(argument),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Scaffold(
+              body: Center(
+                child: CircularProgressIndicator(),
+              ),
+            );
+          }
+
+          if (snapshot.data == null) {
+            return const Scaffold(
+              body: Center(
+                child: Text(
+                  'Cannot access this note. Reopen it from its folder.',
+                ),
+              ),
+            );
+          }
+
+          return _Canvas(
+            entry: snapshot.data!,
+          );
+        },
+      );
+    }
+
+    return const Scaffold(
+      body: Center(
+        child: Text('No note was selected.'),
+      ),
+    );
+  }
+}
+
+class _Canvas extends StatefulWidget {
+  const _Canvas({
+    required this.entry,
+  });
+
+  final StorageEntry entry;
+
+  @override
+  State<_Canvas> createState() => _CanvasState();
+}
+
+class _CanvasState extends State<_Canvas> {
+  final ValueNotifier<bool> _editMode = ValueNotifier<bool>(true);
+
+  final StorageService _storage = StorageService();
+
+  @override
+  void initState() {
+    super.initState();
+
+    _storage.readText(widget.entry).then<void>(
+      (content) {
+        if (mounted) {
+          _editMode.value = content.isEmpty;
+        }
+      },
+      onError: (Object error) {
+        debugPrint('Could not inspect note content: $error');
+      },
+    );
   }
 
-  void _renameFile(BuildContext context, String oldPath, String newName) {
-    final parentDir = Directory(oldPath).parent;
-    String newPath = '${parentDir.path}/$newName.md';
-
-    if (newPath != oldPath && newName.trim().isNotEmpty) {
-      int counter = 1;
-      while (File(newPath).existsSync()) {
-        newPath = '${parentDir.path}/$newName ($counter).md';
-        counter++;
-      }
-
-      try {
-        File(oldPath).renameSync(newPath);
-        filePathNotifier.value = newPath;
-
-        // TODO: update the Files after renaming
-        // context.read<DirectoryBloc>().add(FetchDirectory(parentDir.path));
-      } catch (e) {
-        debugPrint("Error renaming file: $e");
-      }
-    }
+  @override
+  void dispose() {
+    _editMode.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (filePathNotifier.value.isEmpty) {
-      filePathNotifier.value =
-          ModalRoute.of(context)?.settings.arguments as String? ?? "";
-      titleController.text = _getNameWithoutExtension(filePathNotifier.value);
-    }
-
-    // Open the preview screen if the file is not empty.
-    // And Edit Screen if it is empty.
-    editOrPreview.value =
-        File(filePathNotifier.value).readAsStringSync().isNotEmpty
-            ? false
-            : true;
-
     return ValueListenableBuilder<bool>(
-      valueListenable: editOrPreview,
+      valueListenable: _editMode,
       builder: (context, isEditing, _) {
         return Scaffold(
           appBar: AppBar(
@@ -76,40 +117,26 @@ class ScreenCanvas extends StatelessWidget {
                 children: [
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(IconsaxLinear.arrow_left_1),
+                    icon: const Icon(
+                      IconsaxLinear.arrow_left_1,
+                    ),
                   ),
                   Expanded(
-                    child: ValueListenableBuilder<String>(
-                      valueListenable: filePathNotifier,
-                      builder: (context, filePath, _) {
-                        return TextField(
-                          // TODO: Enable after fixing the state management
-                          enabled: false,
-                          controller: titleController,
-                          focusNode: titleFocusNode,
-                          onChanged: (newName) =>
-                              _renameFile(context, filePath, newName),
-                          style: TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            color: Theme.of(context)
-                                .extension<EndernoteColors>()
-                                ?.clrText,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: "Note Title",
-                            hintStyle: TextStyle(
-                              fontFamily: 'JetBrainsMono',
-                              color: Theme.of(context)
-                                  .extension<EndernoteColors>()
-                                  ?.clrText
-                                  .withAlpha(100),
-                              fontSize: 14,
-                            ),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                          ),
-                        );
-                      },
+                    child: Text(
+                      widget.entry.name.toLowerCase().endsWith('.md')
+                          ? widget.entry.name.substring(
+                              0,
+                              widget.entry.name.length - 3,
+                            )
+                          : widget.entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        color: Theme.of(context)
+                            .extension<EndernoteColors>()
+                            ?.clrText,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -117,15 +144,17 @@ class ScreenCanvas extends StatelessWidget {
                       isEditing ? IconsaxLinear.book_1 : IconsaxLinear.edit_2,
                     ),
                     tooltip: isEditing ? 'Preview' : 'Edit',
-                    onPressed: () => editOrPreview.value = !editOrPreview.value,
+                    onPressed: () {
+                      _editMode.value = !_editMode.value;
+                    },
                   ),
                 ],
               ),
             ),
           ),
           body: isEditing
-              ? EditMode(entityPath: filePathNotifier.value)
-              : PreviewMode(entityPath: filePathNotifier.value),
+              ? EditMode(entry: widget.entry)
+              : PreviewMode(entry: widget.entry),
         );
       },
     );

@@ -1,229 +1,373 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../data/storage/storage_entry.dart';
+import '../../../../data/storage/storage_service.dart';
 import '../../../theme/app_themes.dart';
 
-class EditMode extends StatelessWidget {
-  const EditMode({super.key, required this.entityPath});
+class EditMode extends StatefulWidget {
+  const EditMode({
+    super.key,
+    required this.entry,
+  });
 
-  final String entityPath;
+  final StorageEntry entry;
 
-  Future<String> _loadFileContent() async {
-    try {
-      return await File(entityPath).readAsString();
-    } catch (e) {
-      return "Error reading file: $e";
-    }
+  @override
+  State<EditMode> createState() => _EditModeState();
+}
+
+class _EditModeState extends State<EditMode> {
+  final StorageService _storage = StorageService();
+
+  final FocusNode _focusNode = FocusNode();
+
+  late final Future<String> _contentFuture;
+
+  TextEditingController? _controller;
+
+  Timer? _saveTimer;
+
+  Future<void> _saveQueue = Future<void>.value();
+
+  bool _didRequestFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _contentFuture = _storage.readText(widget.entry);
   }
 
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+
+    // Save the last content before disposing the editor.
+    if (_controller != null) {
+      _queueSave();
+      _controller!.dispose();
+    }
+
+    _focusNode.dispose();
+
+    super.dispose();
+  }
+
+  // Debounced saving.
+  void _onTextChanged() {
+    _saveTimer?.cancel();
+
+    _saveTimer = Timer(
+      const Duration(milliseconds: 350),
+      _queueSave,
+    );
+  }
+
+  // Serialize writes to avoid older content overwriting newer content.
+  void _queueSave() {
+    final controller = _controller;
+
+    if (controller == null) return;
+
+    final content = controller.text;
+
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        await _storage.writeText(
+          widget.entry,
+          content,
+        );
+      } catch (error) {
+        debugPrint('Error saving note: $error');
+      }
+    });
+  }
+
+  // Insert Markdown formatting around the selected text.
   void _insertFormatting(
-      TextEditingController controller, FocusNode focusNode, String prefix,
-      [String suffix = '']) {
+    String prefix, [
+    String suffix = '',
+  ]) {
+    final controller = _controller;
+
+    if (controller == null) return;
+
     final text = controller.text;
     final selection = controller.selection;
 
-    // If text is selected, wrap it with formatting
+    if (!selection.isValid) return;
+
     if (selection.start != selection.end) {
-      controller.text = text.replaceRange(
+      final selectedText = text.substring(
         selection.start,
         selection.end,
-        '$prefix${text.substring(selection.start, selection.end)}$suffix',
       );
 
-      // Position cursor after the formatted text
-      controller.selection = TextSelection.collapsed(
-        offset: selection.end + prefix.length + suffix.length,
+      controller.value = controller.value.copyWith(
+        text: text.replaceRange(
+          selection.start,
+          selection.end,
+          '$prefix$selectedText$suffix',
+        ),
+        selection: TextSelection.collapsed(
+          offset: selection.end + prefix.length + suffix.length,
+        ),
       );
     } else {
-      // If no text selected, insert the formatting and place cursor between prefix and suffix
-      controller.text = text.replaceRange(
-        selection.start,
-        selection.start,
-        '$prefix$suffix',
-      );
-
-      // Position cursor between prefix and suffix
-      controller.selection = TextSelection.collapsed(
-        offset: selection.start + prefix.length,
+      controller.value = controller.value.copyWith(
+        text: text.replaceRange(
+          selection.start,
+          selection.start,
+          '$prefix$suffix',
+        ),
+        selection: TextSelection.collapsed(
+          offset: selection.start + prefix.length,
+        ),
       );
     }
 
-    // Save changes to file
-    _saveChanges(controller.text, entityPath);
-
-    // Ensure the text field keeps focus
-    focusNode.requestFocus();
+    _focusNode.requestFocus();
   }
 
-  Future<void> _saveChanges(String content, String path) async {
-    try {
-      await File(path).writeAsString(content);
-    } catch (e) {
-      debugPrint("Error saving file: $e");
+  // Handle Enter for automatic Markdown list continuation.
+  bool _handleKeyEvent(KeyEvent event) {
+    final controller = _controller;
+
+    if (controller == null ||
+        event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.enter) {
+      return false;
     }
-  }
 
-  // Handle key events for auto-continuation of lists.
-  // Returns true if it handled the event.
-  bool _handleKeyEvent(KeyEvent event, TextEditingController controller) {
-    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.enter) {
-      final text = controller.text;
-      final currentPosition = controller.selection.baseOffset;
+    final text = controller.text;
+    final currentPosition = controller.selection.baseOffset;
 
-      // Find the start of the current line
-      int lineStart = text.lastIndexOf('\n', currentPosition - 1) + 1;
-      if (lineStart < 0) lineStart = 0;
-
-      // Get the current line up to the cursor
-      final currentLine = text.substring(lineStart, currentPosition);
-
-      // Check if line starts with list markers
-      final bulletMatch = RegExp(r'^(\s*)- (.*)$').firstMatch(currentLine);
-      final numberedMatch =
-          RegExp(r'^(\s*)(\d+)\. (.*)$').firstMatch(currentLine);
-      final checkboxMatch =
-          RegExp(r'^(\s*)- \[ \] (.*)$').firstMatch(currentLine);
-
-      // If empty list item, remove marker.
-      if (checkboxMatch != null &&
-          checkboxMatch.group(2)?.trim().isEmpty == true) {
-        final whitespace = checkboxMatch.group(2) ?? '';
-        controller.text = text.replaceRange(
-          lineStart,
-          currentPosition,
-          whitespace,
-        );
-        controller.selection = TextSelection.collapsed(
-          offset: lineStart + whitespace.length,
-        );
-      } else if (bulletMatch != null &&
-          bulletMatch.group(2)?.trim().isEmpty == true) {
-        final whitespace = bulletMatch.group(1) ?? '';
-        controller.text = text.replaceRange(
-          lineStart,
-          currentPosition,
-          whitespace,
-        );
-        controller.selection = TextSelection.collapsed(
-          offset: lineStart + whitespace.length,
-        );
-        return true;
-      } else if (numberedMatch != null &&
-          numberedMatch.group(3)?.trim().isEmpty == true) {
-        final whitespace = numberedMatch.group(1) ?? '';
-        controller.text = text.replaceRange(
-          lineStart,
-          currentPosition,
-          whitespace,
-        );
-        controller.selection = TextSelection.collapsed(
-          offset: lineStart + whitespace.length,
-        );
-        return true;
-      }
-
-      // Continue list if there's content
-      if (checkboxMatch != null) {
-        _insertText(controller, '\n${checkboxMatch.group(1) ?? ''}- [ ] ');
-        return true;
-      } else if (bulletMatch != null) {
-        _insertText(controller, '\n${bulletMatch.group(1) ?? ''}- ');
-        return true;
-      } else if (numberedMatch != null) {
-        _insertText(
-          controller,
-          '\n${numberedMatch.group(1) ?? ''}${int.parse(numberedMatch.group(2) ?? '1') + 1}. ',
-        );
-        return true;
-      }
+    if (currentPosition < 0 || currentPosition > text.length) {
+      return false;
     }
+
+    final lineStart = text.lastIndexOf('\n', currentPosition - 1) + 1;
+
+    final currentLine = text.substring(
+      lineStart,
+      currentPosition,
+    );
+
+    final checkboxMatch = RegExp(
+      r'^(\s*)- \[ \] (.*)$',
+    ).firstMatch(currentLine);
+
+    final bulletMatch = RegExp(
+      r'^(\s*)- (.*)$',
+    ).firstMatch(currentLine);
+
+    final numberedMatch = RegExp(
+      r'^(\s*)(\d+)\. (.*)$',
+    ).firstMatch(currentLine);
+
+    // Remove an empty checkbox.
+    if (checkboxMatch != null && checkboxMatch.group(2)!.trim().isEmpty) {
+      final whitespace = checkboxMatch.group(1) ?? '';
+
+      _replaceCurrentLine(
+        controller,
+        lineStart,
+        currentPosition,
+        whitespace,
+      );
+
+      return true;
+    }
+
+    // Remove an empty bullet.
+    if (bulletMatch != null && bulletMatch.group(2)!.trim().isEmpty) {
+      final whitespace = bulletMatch.group(1) ?? '';
+
+      _replaceCurrentLine(
+        controller,
+        lineStart,
+        currentPosition,
+        whitespace,
+      );
+
+      return true;
+    }
+
+    // Remove an empty numbered item.
+    if (numberedMatch != null && numberedMatch.group(3)!.trim().isEmpty) {
+      final whitespace = numberedMatch.group(1) ?? '';
+
+      _replaceCurrentLine(
+        controller,
+        lineStart,
+        currentPosition,
+        whitespace,
+      );
+
+      return true;
+    }
+
+    // Continue a checkbox list.
+    if (checkboxMatch != null) {
+      _insertText(
+        '\n${checkboxMatch.group(1) ?? ''}- [ ] ',
+      );
+
+      return true;
+    }
+
+    // Continue a bullet list.
+    if (bulletMatch != null) {
+      _insertText(
+        '\n${bulletMatch.group(1) ?? ''}- ',
+      );
+
+      return true;
+    }
+
+    // Continue a numbered list.
+    if (numberedMatch != null) {
+      final next = int.parse(
+            numberedMatch.group(2) ?? '1',
+          ) +
+          1;
+
+      _insertText(
+        '\n${numberedMatch.group(1) ?? ''}$next. ',
+      );
+
+      return true;
+    }
+
     return false;
   }
 
-  void _insertText(TextEditingController controller, String text) {
-    final currentPosition = controller.selection.baseOffset;
-
-    if (currentPosition == -1) return;
-
-    controller.text = controller.text.replaceRange(
-      currentPosition,
-      currentPosition,
-      text,
+  void _replaceCurrentLine(
+    TextEditingController controller,
+    int start,
+    int end,
+    String replacement,
+  ) {
+    controller.value = controller.value.copyWith(
+      text: controller.text.replaceRange(
+        start,
+        end,
+        replacement,
+      ),
+      selection: TextSelection.collapsed(
+        offset: start + replacement.length,
+      ),
     );
-
-    // updated to new cursor position.
-    controller.selection = TextSelection.collapsed(
-      offset: (currentPosition + text.length).clamp(0, controller.text.length),
-    );
-
-    _saveChanges(controller.text, entityPath);
   }
 
-  Widget floatingToolbarButton(
+  void _insertText(String value) {
+    final controller = _controller;
+
+    if (controller == null) return;
+
+    final position = controller.selection.baseOffset;
+
+    if (position < 0) return;
+
+    final text = controller.text;
+
+    controller.value = controller.value.copyWith(
+      text: text.replaceRange(
+        position,
+        position,
+        value,
+      ),
+      selection: TextSelection.collapsed(
+        offset: position + value.length,
+      ),
+    );
+  }
+
+  Widget _toolbarButton(
     BuildContext context,
     IconData icon,
     String tooltip,
-    TextEditingController textController,
-    FocusNode focusNode,
     String prefix, [
-    String? suffix,
-  ]) =>
-      IconButton(
-        onPressed: () => _insertFormatting(
-          textController,
-          focusNode,
-          prefix,
-          suffix ?? '',
-        ),
-        icon: Icon(icon),
-        tooltip: tooltip,
-      );
+    String suffix = '',
+  ]) {
+    return IconButton(
+      onPressed: () => _insertFormatting(
+        prefix,
+        suffix,
+      ),
+      icon: Icon(icon),
+      tooltip: tooltip,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<String>(
-      future: _loadFileContent(),
+      future: _contentFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
         }
 
-        final textController = TextEditingController(text: snapshot.data ?? "");
-        final focusNode = FocusNode();
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                'Error reading note: ${snapshot.error}',
+              ),
+            ),
+          );
+        }
 
-        textController.addListener(() async {
-          await _saveChanges(textController.text, entityPath);
-        });
+        _controller ??= TextEditingController(
+          text: snapshot.data ?? '',
+        )..addListener(_onTextChanged);
 
-        // Auto focus on desktop
-        if (Platform.isLinux || Platform.isWindows) {
-          focusNode.requestFocus();
+        // Auto-focus on desktop only.
+        if ((Platform.isLinux || Platform.isWindows) && !_didRequestFocus) {
+          _didRequestFocus = true;
+
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              _focusNode.requestFocus();
+            }
+          });
         }
 
         return ValueListenableBuilder<TextEditingValue>(
-          valueListenable: textController,
+          valueListenable: _controller!,
           builder: (context, value, _) {
             return Column(
               children: [
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                    ),
                     child: Focus(
                       autofocus: true,
-                      onKeyEvent: (node, event) =>
-                          _handleKeyEvent(event, textController)
-                              ? KeyEventResult.handled
-                              : KeyEventResult.ignored,
+                      onKeyEvent: (_, event) {
+                        return _handleKeyEvent(event)
+                            ? KeyEventResult.handled
+                            : KeyEventResult.ignored;
+                      },
                       child: TextField(
                         scrollPhysics: const BouncingScrollPhysics(),
-                        controller: textController,
-                        focusNode: focusNode,
+                        controller: _controller,
+                        focusNode: _focusNode,
                         expands: true,
                         minLines: null,
                         maxLines: null,
-                        style: const TextStyle(fontFamily: 'JetBrainsMono'),
+                        style: const TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                        ),
                         decoration: InputDecoration(
                           floatingLabelStyle: TextStyle(
                             color: Theme.of(context)
@@ -242,13 +386,20 @@ class EditMode extends StatelessWidget {
                     ),
                   ),
                 ),
+
+                // Formatting toolbar.
                 Align(
                   alignment: Alignment.bottomRight,
                   child: Container(
-                    margin: const EdgeInsets.fromLTRB(12, 0, 0, 12),
-                    decoration: BoxDecoration(
+                    margin: const EdgeInsets.fromLTRB(
+                      12,
+                      0,
+                      0,
+                      12,
+                    ),
+                    decoration: const BoxDecoration(
                       color: Colors.black54,
-                      borderRadius: const BorderRadius.only(
+                      borderRadius: BorderRadius.only(
                         bottomLeft: Radius.circular(20),
                         topLeft: Radius.circular(20),
                       ),
@@ -257,107 +408,83 @@ class EditMode extends StatelessWidget {
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_bold,
                             'Bold',
-                            textController,
-                            focusNode,
                             '**',
                             '**',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_italic,
                             'Italic',
-                            textController,
-                            focusNode,
                             '*',
                             '*',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_underline,
                             'Underline',
-                            textController,
-                            focusNode,
                             '__',
                             '__',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.strikethrough_s,
                             'Strikethrough',
-                            textController,
-                            focusNode,
                             '~~',
                             '~~',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_list_bulleted,
                             'Bullet List',
-                            textController,
-                            focusNode,
                             '- ',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_list_numbered,
                             'Numbered List',
-                            textController,
-                            focusNode,
                             '1. ',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.check_box_rounded,
                             'Checkbox',
-                            textController,
-                            focusNode,
                             '- [ ] ',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.code,
                             'Code Block',
-                            textController,
-                            focusNode,
                             '```\n',
                             '\n```',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.link,
                             'Link',
-                            textController,
-                            focusNode,
                             '[',
                             '](url)',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.image,
                             'Image',
-                            textController,
-                            focusNode,
                             '![alt text](',
                             ')',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.format_quote,
                             'Quote',
-                            textController,
-                            focusNode,
                             '> ',
                           ),
-                          floatingToolbarButton(
+                          _toolbarButton(
                             context,
                             Icons.horizontal_rule,
                             'Horizontal Rule',
-                            textController,
-                            focusNode,
                             '\n---\n',
                           ),
                         ],

@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import 'bloc/theme/theme_bloc.dart';
 import 'bloc/theme/theme_states.dart';
@@ -19,10 +16,6 @@ import 'presentation/theme/app_themes.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  if (Platform.isAndroid || Platform.isWindows) {
-    await Permission.storage.request();
-  }
 
   final dir = await getApplicationDocumentsDirectory();
   final isar = await Isar.open(

@@ -1,8 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:iconsax_linear/iconsax_linear.dart';
+import 'package:path/path.dart' as p;
 
+import '../../data/storage/storage_service.dart';
 import '../theme/app_themes.dart';
 
 void showContextMenu(
@@ -29,251 +29,291 @@ void showContextMenu(
   ];
 
   if (isFolder) {
-    menuItems.addAll(
-      [
-        const PopupMenuItem(
-          value: 'new_folder',
-          child: ListTile(
-            leading: Icon(IconsaxLinear.folder_open),
-            title: Text('New Folder'),
-          ),
+    menuItems.addAll([
+      const PopupMenuItem(
+        value: 'new_folder',
+        child: ListTile(
+          leading: Icon(IconsaxLinear.folder_open),
+          title: Text('New Folder'),
         ),
-        const PopupMenuItem(
-          value: 'new_file',
-          child: ListTile(
-            leading: Icon(IconsaxLinear.add_square),
-            title: Text('New File'),
-          ),
+      ),
+      const PopupMenuItem(
+        value: 'new_file',
+        child: ListTile(
+          leading: Icon(IconsaxLinear.add_square),
+          title: Text('New File'),
         ),
-      ],
-    );
+      ),
+    ]);
   }
 
-  showMenu(
+  showMenu<String>(
     color: Theme.of(context).extension<EndernoteColors>()?.clrBase,
     context: context,
-    position: const RelativeRect.fromLTRB(100, 100, 100, 100),
+    position: const RelativeRect.fromLTRB(
+      100,
+      100,
+      100,
+      100,
+    ),
     items: menuItems,
-  ).then((value) {
+  ).then((value) async {
+    if (!context.mounted || value == null) return;
+
     switch (value) {
       case 'rename':
-        _renameEntity(context, entityPath, searchQuery, isFolder);
+        await _renameEntity(
+          context,
+          entityPath,
+          isFolder,
+        );
         break;
+
       case 'delete':
-        _deleteEntity(context, entityPath, isFolder);
+        await _deleteEntity(
+          context,
+          entityPath,
+        );
         break;
+
       case 'new_folder':
-        _createNewFolder(context, entityPath);
+        await _createEntity(
+          context,
+          entityPath,
+          isFolder: true,
+        );
         break;
+
       case 'new_file':
-        _createNewFile(context, entityPath);
+        await _createEntity(
+          context,
+          entityPath,
+          isFolder: false,
+        );
         break;
     }
   });
 }
 
-void _createNewFolder(BuildContext context, String entityPath) {
-  final controller = TextEditingController();
-  showDialog(
-    context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-      title: Text('New Folder'),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        decoration: const InputDecoration(
-          hintText: 'Folder name',
-          hintStyle: TextStyle(color: Colors.grey),
-        ),
-        onSubmitted: (value) {
-          if (value.trim().isNotEmpty) {
-            Directory(
-              '$entityPath/${value.trim()}', // new folder path
-            ).createSync();
-            // context.read<DirectoryBloc>().add(FetchDirectory(entityPath));
-          }
-          Navigator.pop(context);
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () {
-            if (controller.text.trim().isNotEmpty) {
-              Directory(
-                '$entityPath/${controller.text.trim()}', // new folder path
-              ).createSync();
-              // context.read<DirectoryBloc>().add(FetchDirectory(entityPath));
-            }
-            Navigator.pop(context);
-          },
-          child: const Text('Create'),
-        ),
-      ],
-    ),
-  );
-}
-
-void _createNewFile(BuildContext context, String entityPath) {
-  final controller = TextEditingController();
-  showDialog(
-    context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-      title: Text('New File'),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        decoration: const InputDecoration(
-          hintText: 'File name',
-          hintStyle: TextStyle(color: Colors.grey),
-        ),
-        onSubmitted: (value) {
-          if (value.trim().isNotEmpty) {
-            File(
-              '$entityPath/${value.trim()}.md', // new file name
-            ).createSync();
-            // context.read<DirectoryBloc>().add(FetchDirectory(entityPath));
-          }
-          Navigator.pop(context);
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () {
-            if (controller.text.trim().isNotEmpty) {
-              File(
-                '$entityPath/${controller.text.trim()}.md', // new file name
-              ).createSync();
-              // context.read<DirectoryBloc>().add(FetchDirectory(entityPath));
-            }
-            Navigator.pop(context);
-          },
-          child: const Text('Create'),
-        ),
-      ],
-    ),
-  );
-}
-
-void _renameEntity(
+Future<void> _createEntity(
   BuildContext context,
-  String entityPath,
-  String searchQuery,
-  bool isFolder,
-) {
+  String parentUri, {
+  required bool isFolder,
+}) async {
   final controller = TextEditingController();
-  showDialog(
+
+  await showDialog<void>(
     context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-      title: Text('Rename'),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          hintText: 'New name for ${entityPath.split('/').last}',
-          hintStyle: const TextStyle(color: Colors.grey),
-        ),
-        onSubmitted: (value) {
-          if (value.trim().isNotEmpty) {
-            if (isFolder) {
-              Directory(entityPath).renameSync(
-                '${Directory(entityPath).parent.path}/${value.trim()}', // updated folder name
-              );
-            } else {
-              File(entityPath).renameSync(
-                '${Directory(entityPath).parent.path}/${value.trim()}.md', // updated file name
-              );
-            }
+    builder: (dialogContext) {
+      Future<void> submit() async {
+        var name = controller.text.trim();
 
-            // refresh home screen
-            // context
-            //     .read<DirectoryBloc>()
-            //     .add(FetchDirectory(Directory(entityPath).parent.path));
+        if (name.isEmpty) return;
 
-            // refresh search screen
-            // context
-            //     .read<DirectoryBloc>()
-            //     .add(FetchDirectory(Directory(entityPath).parent.path));
+        if (!isFolder && !name.toLowerCase().endsWith('.md')) {
+          name = '$name.md';
+        }
+
+        try {
+          final storage = StorageService();
+
+          if (isFolder) {
+            await storage.createDirectory(
+              parentUri,
+              name,
+            );
+          } else {
+            await storage.createFile(
+              parentUri,
+              name,
+            );
           }
-          Navigator.pop(context);
-        },
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () {
-            if (controller.text.trim().isNotEmpty) {
-              if (isFolder) {
-                Directory(entityPath).renameSync(
-                  '${Directory(entityPath).parent.path}/${controller.text.trim()}', // updated folder name
-                );
-              } else {
-                File(entityPath).renameSync(
-                  '${Directory(entityPath).parent.path}/${controller.text.trim()}.md', // updated file name
-                );
-              }
 
-              // refresh home screen
-              // context
-              //     .read<DirectoryBloc>()
-              //     .add(FetchDirectory(Directory(entityPath).parent.path));
+          if (dialogContext.mounted) {
+            Navigator.pop(dialogContext);
+          }
+        } catch (error) {
+          _showError(context, error);
+        }
+      }
 
-              // refresh search screen
-              // context.read<DirectoryBloc>().add(SearchDirectory(
-              //     Directory(entityPath).parent.path, searchQuery));
-            }
-            Navigator.pop(context);
-          },
-          child: const Text('Rename'),
+      return AlertDialog(
+        backgroundColor:
+            Theme.of(context).extension<EndernoteColors>()?.clrBase,
+        title: Text(
+          isFolder ? 'New Folder' : 'New File',
         ),
-      ],
-    ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: isFolder ? 'Folder name' : 'File name',
+            hintStyle: const TextStyle(
+              color: Colors.grey,
+            ),
+          ),
+          onSubmitted: (_) => submit(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: submit,
+            child: const Text('Create'),
+          ),
+        ],
+      );
+    },
   );
+
+  controller.dispose();
 }
 
-void _deleteEntity(BuildContext context, String entityPath, bool isFolder) {
-  showDialog(
-    context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-      title: Text('Delete'),
-      content: Text(
-        'Are you sure you want to delete "${entityPath.split('/').last}"?',
-        style: const TextStyle(fontSize: 16),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () {
-            if (isFolder) {
-              Directory(entityPath).deleteSync(recursive: true);
-            } else {
-              File(entityPath).deleteSync();
+Future<void> _renameEntity(
+  BuildContext context,
+  String entityUri,
+  bool isFolder,
+) async {
+  final storage = StorageService();
+
+  try {
+    final entry = await storage.stat(entityUri);
+
+    if (entry == null || !context.mounted) {
+      _showError(
+        context,
+        'This item is no longer available.',
+      );
+      return;
+    }
+
+    final controller = TextEditingController(
+      text: isFolder ? entry.name : p.basenameWithoutExtension(entry.name),
+    );
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        Future<void> rename() async {
+          final value = controller.text.trim();
+
+          if (value.isEmpty) return;
+
+          final extension = isFolder ? '' : p.extension(entry.name);
+
+          try {
+            await storage.rename(
+              entry,
+              '$value$extension',
+            );
+
+            if (dialogContext.mounted) {
+              Navigator.pop(dialogContext);
             }
-            // context
-            //     .read<DirectoryBloc>()
-            //     .add(FetchDirectory(Directory(entityPath).parent.path));
-            Navigator.pop(context);
-          },
-          child: const Text('Delete'),
+          } catch (error) {
+            _showError(context, error);
+          }
+        }
+
+        return AlertDialog(
+          backgroundColor:
+              Theme.of(context).extension<EndernoteColors>()?.clrBase,
+          title: const Text('Rename'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: 'New name for ${entry.name}',
+              hintStyle: const TextStyle(
+                color: Colors.grey,
+              ),
+            ),
+            onSubmitted: (_) => rename(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: rename,
+              child: const Text('Rename'),
+            ),
+          ],
+        );
+      },
+    );
+
+    controller.dispose();
+  } catch (error) {
+    _showError(context, error);
+  }
+}
+
+Future<void> _deleteEntity(
+  BuildContext context,
+  String entityUri,
+) async {
+  final storage = StorageService();
+
+  try {
+    final entry = await storage.stat(entityUri);
+
+    if (entry == null || !context.mounted) {
+      _showError(
+        context,
+        'This item is no longer available.',
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor:
+            Theme.of(context).extension<EndernoteColors>()?.clrBase,
+        title: const Text('Delete'),
+        content: Text(
+          'Delete "${entry.name}"?',
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              false,
+            ),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              true,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    await storage.delete(entry);
+  } catch (error) {
+    _showError(context, error);
+  }
+}
+
+void _showError(
+  BuildContext context,
+  Object error,
+) {
+  if (!context.mounted) return;
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(error.toString()),
     ),
   );
 }

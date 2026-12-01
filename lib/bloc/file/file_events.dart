@@ -1,7 +1,7 @@
 abstract class FileEvents {}
 
 class LoadFiles extends FileEvents {
-  final String path;
+  final String directoryUri;
 
-  LoadFiles(this.path);
+  LoadFiles(this.directoryUri);
 }

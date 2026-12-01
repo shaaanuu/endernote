@@ -20,11 +20,11 @@ dependencies:
   iconsax_linear: ^1.1.0
   shared_preferences: ^2.5.3
   file_picker: ^11.0.2
-  permission_handler: ^12.0.1
   flutter_markdown_plus: ^1.0.7
   isar_community: ^3.3.2
   isar_community_flutter_libs: ^3.3.2
   path_provider: ^2.1.5
+  saf: ^2.1.2
 
 dev_dependencies:
   flutter_test:

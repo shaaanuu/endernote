@@ -1,92 +1,118 @@
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
 import 'package:iconsax_linear/iconsax_linear.dart';
 import 'package:isar_community/isar.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../bloc/file/file_bloc.dart';
 import '../../bloc/file/file_events.dart';
-import '../../bloc/file/file_states.dart';
 import '../../data/models/chest_record.dart';
+import '../../data/storage/storage_entry.dart';
+import '../../data/storage/storage_service.dart';
 import '../theme/app_themes.dart';
 import 'custom_dialog.dart';
 
-Future<bool> _hasStoragePermission() async {
-  if (!Platform.isAndroid || !Platform.isIOS) return true;
-  return !(await Permission.storage.isDenied);
+bool _isValidName(String name) {
+  return name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      !name.contains('/') &&
+      !name.contains(r'\');
 }
 
-class CustomFAB extends StatelessWidget {
-  const CustomFAB({super.key, required this.rootPath});
+void _showMessage(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(message)),
+  );
+}
 
-  final String rootPath;
+class CustomFAB extends StatefulWidget {
+  const CustomFAB({
+    super.key,
+    required this.directory,
+  });
+
+  final StorageEntry directory;
 
   @override
-  Widget build(BuildContext context) {
-    final ValueNotifier<bool> isDialOpen = ValueNotifier(false);
-    final TextEditingController folderController = TextEditingController();
-    final TextEditingController fileController = TextEditingController();
+  State<CustomFAB> createState() => _CustomFABState();
+}
 
-    return BlocBuilder<FileBloc, FileStates>(
-      builder: (context, state) => SpeedDial(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadiusGeometry.circular(16),
-        ),
-        overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-        openCloseDial: isDialOpen,
-        children: [
-          _buildDialChild(
-            context,
-            controller: folderController,
-            icon: IconsaxLinear.folder,
-            label: "Folder",
-            onCreate: () async {
-              if (folderController.text.isNotEmpty) {
-                await Directory(
-                  '$rootPath/${folderController.text}',
-                ).create(recursive: true);
+class _CustomFABState extends State<CustomFAB> {
+  final StorageService _storage = StorageService();
+  final ValueNotifier<bool> _isDialOpen = ValueNotifier(false);
+  final TextEditingController _folderController = TextEditingController();
+  final TextEditingController _fileController = TextEditingController();
 
-                if (!context.mounted) return;
-                context.read<FileBloc>().add(LoadFiles(rootPath));
-              }
-              Navigator.pop(context);
-              folderController.clear();
-            },
-          ),
-          _buildDialChild(
-            context,
-            controller: fileController,
-            icon: IconsaxLinear.document_text_1,
-            label: "Note",
-            onCreate: () async {
-              if (fileController.text.isNotEmpty) {
-                await File(
-                  '$rootPath/${fileController.text}.md',
-                ).create(recursive: true);
-
-                if (!context.mounted) return;
-                context.read<FileBloc>().add(LoadFiles(rootPath));
-              }
-              Navigator.pop(context);
-              fileController.clear();
-            },
-          ),
-        ],
-        child: const Icon(IconsaxLinear.add),
-      ),
-    );
+  @override
+  void dispose() {
+    _isDialOpen.dispose();
+    _folderController.dispose();
+    _fileController.dispose();
+    super.dispose();
   }
 
-  SpeedDialChild _buildDialChild(
-    BuildContext context, {
+  Future<void> _createEntry({
+    required TextEditingController controller,
+    required bool isDirectory,
+  }) async {
+    final name = controller.text.trim();
+
+    if (!_isValidName(name)) {
+      _showMessage(context, 'Enter a valid name.');
+      return;
+    }
+
+    if (!widget.directory.isDirectory) {
+      _showMessage(context, 'Cannot create an entry inside a file.');
+      return;
+    }
+
+    try {
+      final entryName = isDirectory
+          ? name
+          : name.toLowerCase().endsWith('.md')
+              ? name
+              : '$name.md';
+
+      final entries = await _storage.listDirectory(widget.directory.uri);
+
+      if (entries.any((entry) => entry.name == entryName)) {
+        throw StateError('An entry with this name already exists.');
+      }
+
+      if (isDirectory) {
+        await _storage.createDirectory(
+          widget.directory.uri,
+          entryName,
+        );
+      } else {
+        await _storage.createFile(
+          widget.directory.uri,
+          entryName,
+        );
+      }
+
+      if (!mounted) return;
+
+      context.read<FileBloc>().add(
+            LoadFiles(widget.directory.uri),
+          );
+
+      controller.clear();
+      Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(context, error.toString());
+      }
+    }
+  }
+
+  SpeedDialChild _buildDialChild({
     required TextEditingController controller,
     required IconData icon,
     required String label,
-    required void Function() onCreate,
+    required bool isDirectory,
   }) {
     return SpeedDialChild(
       child: Icon(icon),
@@ -96,190 +122,165 @@ class CustomFAB extends StatelessWidget {
       foregroundColor: Theme.of(context).extension<EndernoteColors>()?.clrText,
       labelBackgroundColor:
           Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-      onTap: () async {
-        if (!await _hasStoragePermission() && context.mounted) {
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text(
-                'Permission required',
-                style: TextStyle(
-                  color:
-                      Theme.of(context).extension<EndernoteColors>()?.clrText,
-                ),
-              ),
-              content: Text(
-                'Storage permission is needed.',
-                style: TextStyle(
-                  color: Theme.of(context)
-                      .extension<EndernoteColors>()
-                      ?.clrText
-                      .withAlpha(179),
-                ),
-              ),
-              backgroundColor:
-                  Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-            ),
-          );
-        } else {
-          showDialog(
-            context: context,
-            builder: (context) => CustomDialog(
+      onTap: () {
+        showDialog(
+          context: context,
+          builder: (_) => CustomDialog(
+            controller: controller,
+            icon: icon,
+            label: label,
+            onCreate: () => _createEntry(
               controller: controller,
-              icon: icon,
-              label: label,
-              onCreate: onCreate,
+              isDirectory: isDirectory,
             ),
-          );
-        }
-      },
-    );
-  }
-}
-
-class CustomChestFAB extends StatelessWidget {
-  const CustomChestFAB({super.key, required this.isar});
-
-  final Isar isar;
-
-  @override
-  Widget build(BuildContext context) {
-    final ValueNotifier<bool> isDialOpen = ValueNotifier(false);
-    final TextEditingController folderController = TextEditingController();
-
-    return FutureBuilder(
-      future: isar.chestRecords.where().findAll(),
-      builder: (context, snapshot) {
-        return SpeedDial(
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadiusGeometry.circular(16),
           ),
-          overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
-          openCloseDial: isDialOpen,
-          children: [
-            _buildDialChild(
-              context,
-              icon: IconsaxLinear.box_1,
-              label: "Open chest",
-              onCreate: () async {
-                try {
-                  final pickedDirectoryPath =
-                      await FilePicker.getDirectoryPath();
-
-                  if (pickedDirectoryPath != null && context.mounted) {
-                    Navigator.pushNamed(
-                      context,
-                      '/chest-view',
-                      arguments: {
-                        'currentPath': pickedDirectoryPath,
-                        'rootPath': pickedDirectoryPath,
-                      },
-                    );
-
-                    // If it's new, add it. if it's already exists, update it
-                    await isar.writeTxn(() async {
-                      await isar.chestRecords.put(
-                        ChestRecord(
-                          path: pickedDirectoryPath,
-                          ts: DateTime.now().millisecondsSinceEpoch,
-                        ),
-                      );
-                    });
-                  } else {
-                    // TODO: add a error msg
-                    print("Error, pick something you idiot...");
-                  }
-                } catch (e) {
-                  // TODO: show a error msg
-                  print(e.toString());
-                }
-              },
-            ),
-            _buildDialChild(
-              context,
-              controller: folderController,
-              icon: IconsaxLinear.box,
-              label: "New chest",
-              onCreate: () {
-                final controller = TextEditingController();
-
-                showDialog(
-                  context: context,
-                  builder: (context) => CustomDialog(
-                    controller: controller,
-                    icon: IconsaxLinear.box,
-                    label: 'Chest',
-                    onCreate: () async {
-                      try {
-                        final pickedDirectoryPath =
-                            await FilePicker.getDirectoryPath();
-
-                        if (pickedDirectoryPath != null) {
-                          await Directory(
-                            '$pickedDirectoryPath/${controller.text.trim()}',
-                          ).create(recursive: true);
-
-                          if (context.mounted) {
-                            Navigator.pushNamed(
-                              context,
-                              '/chest-view',
-                              arguments: {
-                                'currentPath':
-                                    '$pickedDirectoryPath/${controller.text.trim()}',
-                                'rootPath':
-                                    '$pickedDirectoryPath/${controller.text.trim()}',
-                              },
-                            );
-                          }
-
-                          // If it's new, add it.
-                          if (await isar.chestRecords
-                                  .filter()
-                                  .pathEqualTo(
-                                    '$pickedDirectoryPath/${controller.text.trim()}',
-                                  )
-                                  .findFirst() ==
-                              null) {
-                            await isar.writeTxn(() async {
-                              await isar.chestRecords.put(
-                                ChestRecord(
-                                  path:
-                                      '$pickedDirectoryPath/${controller.text.trim()}',
-                                  ts: DateTime.now().millisecondsSinceEpoch,
-                                ),
-                              );
-                            });
-                          } else {
-                            //  if it's already exists, error.
-                            // TODO: show a error snackbar
-                            print("Error, already exists");
-                          }
-                        } else {
-                          // TODO: add a error msg
-                          print("Error, pick something you idiot...");
-                        }
-                      } catch (e) {
-                        // TODO: show a error msg
-                        print(e.toString());
-                      }
-                    },
-                  ),
-                );
-              },
-            ),
-          ],
-          child: const Icon(IconsaxLinear.add),
         );
       },
     );
   }
 
-  SpeedDialChild _buildDialChild(
-    BuildContext context, {
+  @override
+  Widget build(BuildContext context) {
+    return SpeedDial(
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadiusGeometry.circular(16),
+      ),
+      overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
+      openCloseDial: _isDialOpen,
+      children: [
+        _buildDialChild(
+          controller: _folderController,
+          icon: IconsaxLinear.folder,
+          label: 'Folder',
+          isDirectory: true,
+        ),
+        _buildDialChild(
+          controller: _fileController,
+          icon: IconsaxLinear.document_text_1,
+          label: 'Note',
+          isDirectory: false,
+        ),
+      ],
+      child: const Icon(IconsaxLinear.add),
+    );
+  }
+}
+
+class CustomChestFAB extends StatefulWidget {
+  CustomChestFAB({
+    super.key,
+    required this.isar,
+    StorageService? storage,
+  }) : storage = storage ?? StorageService();
+
+  final Isar isar;
+  final StorageService storage;
+
+  @override
+  State<CustomChestFAB> createState() => _CustomChestFABState();
+}
+
+class _CustomChestFABState extends State<CustomChestFAB> {
+  final ValueNotifier<bool> _isDialOpen = ValueNotifier(false);
+  final TextEditingController _chestController = TextEditingController();
+
+  Isar get isar => widget.isar;
+  StorageService get storage => widget.storage;
+
+  @override
+  void dispose() {
+    _isDialOpen.dispose();
+    _chestController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveChest(StorageEntry entry) async {
+    final existing =
+        await isar.chestRecords.filter().pathEqualTo(entry.uri).findFirst();
+
+    if (existing != null) return;
+
+    await isar.writeTxn(() async {
+      await isar.chestRecords.put(
+        ChestRecord(
+          path: entry.uri,
+          ts: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    });
+  }
+
+  void _openChest(StorageEntry entry) {
+    Navigator.pushNamed(
+      context,
+      '/chest-view',
+      arguments: {
+        'currentEntry': entry,
+        'rootEntry': entry,
+        'ancestors': <StorageEntry>[entry],
+      },
+    );
+  }
+
+  Future<void> _pickChest() async {
+    try {
+      final entry = await storage.pickDirectory();
+
+      if (entry == null || !mounted) return;
+
+      await _saveChest(entry);
+
+      if (!mounted) return;
+
+      _openChest(entry);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(context, error.toString());
+      }
+    }
+  }
+
+  Future<void> _createChest() async {
+    final name = _chestController.text.trim();
+
+    if (!_isValidName(name)) {
+      _showMessage(context, 'Enter a valid chest name.');
+      return;
+    }
+
+    try {
+      final parent = await storage.pickDirectory();
+
+      if (parent == null || !mounted) return;
+
+      final entries = await storage.listDirectory(parent.uri);
+
+      if (entries.any((entry) => entry.name == name)) {
+        throw StateError('A chest with this name already exists.');
+      }
+
+      final chest = await storage.createDirectory(
+        parent.uri,
+        name,
+      );
+
+      await _saveChest(chest);
+
+      if (!mounted) return;
+
+      _chestController.clear();
+      _openChest(chest);
+    } catch (error) {
+      if (mounted) {
+        _showMessage(context, error.toString());
+      }
+    }
+  }
+
+  SpeedDialChild _buildDialChild({
     required IconData icon,
     required String label,
-    required void Function() onCreate,
-    TextEditingController? controller,
+    required VoidCallback onTap,
   }) {
     return SpeedDialChild(
       child: Icon(icon),
@@ -289,35 +290,43 @@ class CustomChestFAB extends StatelessWidget {
       foregroundColor: Theme.of(context).extension<EndernoteColors>()?.clrText,
       labelBackgroundColor:
           Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-      onTap: () async {
-        if (!await _hasStoragePermission() && context.mounted) {
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text(
-                'Permission required',
-                style: TextStyle(
-                  color:
-                      Theme.of(context).extension<EndernoteColors>()?.clrText,
-                ),
+      onTap: onTap,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SpeedDial(
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadiusGeometry.circular(16),
+      ),
+      overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
+      openCloseDial: _isDialOpen,
+      children: [
+        _buildDialChild(
+          icon: IconsaxLinear.box_1,
+          label: 'Open chest',
+          onTap: _pickChest,
+        ),
+        _buildDialChild(
+          icon: IconsaxLinear.box,
+          label: 'New chest',
+          onTap: () {
+            _chestController.clear();
+
+            showDialog(
+              context: context,
+              builder: (_) => CustomDialog(
+                controller: _chestController,
+                icon: IconsaxLinear.box,
+                label: 'Chest',
+                onCreate: _createChest,
               ),
-              content: Text(
-                'Storage permission is needed.',
-                style: TextStyle(
-                  color: Theme.of(context)
-                      .extension<EndernoteColors>()
-                      ?.clrText
-                      .withAlpha(179),
-                ),
-              ),
-              backgroundColor:
-                  Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-            ),
-          );
-        } else {
-          onCreate();
-        }
-      },
+            );
+          },
+        ),
+      ],
+      child: const Icon(IconsaxLinear.add),
     );
   }
 }

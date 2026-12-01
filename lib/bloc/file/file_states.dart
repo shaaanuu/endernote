@@ -1,4 +1,4 @@
-import 'dart:io';
+import '../../data/storage/storage_entry.dart';
 
 abstract class FileStates {}
 
@@ -7,7 +7,7 @@ class FileInitial extends FileStates {}
 class FileLoading extends FileStates {}
 
 class FileLoaded extends FileStates {
-  final List<FileSystemEntity> files;
+  final List<StorageEntry> files;
 
   FileLoaded(this.files);
 }
