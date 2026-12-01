@@ -65,8 +65,6 @@ class ScreenWelcome extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 56),
-
-                // Create chest.
                 Center(
                   child: TextButton.icon(
                     icon: const Icon(
@@ -83,10 +81,7 @@ class ScreenWelcome extends StatelessWidget {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 16),
-
-                // Open existing directory.
                 Center(
                   child: TextButton.icon(
                     icon: const Padding(
@@ -107,10 +102,7 @@ class ScreenWelcome extends StatelessWidget {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 64),
-
-                // Recent chests heading.
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -128,10 +120,7 @@ class ScreenWelcome extends StatelessWidget {
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 16),
-
-                // Recent chests.
                 FutureBuilder<List<ChestRecord>>(
                   future: isar.chestRecords.where().sortByTsDesc().findAll(),
                   builder: (context, snapshot) {
@@ -273,58 +262,54 @@ class ScreenWelcome extends StatelessWidget {
     try {
       final selected = await storage.pickDirectory();
 
-      if (selected == null || !context.mounted) {
-        return;
-      }
+      if (selected == null || !context.mounted) return;
 
-      await _saveAndOpen(
-        context,
-        selected,
-      );
+      await _saveAndOpen(context, selected);
     } catch (error) {
       _showError(context, error);
     }
   }
 
-  void _createNewChest(
+  Future<void> _createNewChest(
     BuildContext context,
     StorageService storage,
-  ) {
-    final controller = TextEditingController();
-
-    showDialog<void>(
+  ) async {
+    await showDialog<void>(
       context: context,
-      builder: (_) => CustomDialog(
-        controller: controller,
+      builder: (dialogContext) => CustomDialog(
         icon: IconsaxLinear.box,
         label: 'Chest',
-        onCreate: () async {
-          final name = controller.text.trim();
+        onCreate: (rawName) async {
+          final name = rawName.trim();
 
-          if (name.isEmpty) return;
+          if (name.isEmpty) {
+            _showError(context, 'Enter a valid chest name.');
+            return;
+          }
 
           try {
-            // Select the parent dir
             final parent = await storage.pickDirectory();
 
-            if (parent == null || !context.mounted) {
+            if (parent == null || !context.mounted || !dialogContext.mounted) {
               return;
             }
 
-            // Create the chest inside it.
+            final entries = await storage.listDirectory(parent.uri);
+
+            if (entries.any((entry) => entry.name == name)) {
+              throw StateError(
+                'A chest with this name already exists.',
+              );
+            }
+
             final chest = await storage.createDirectory(
               parent.uri,
               name,
             );
 
-            if (!context.mounted) return;
+            if (!context.mounted || !dialogContext.mounted) return;
 
-            await _saveAndOpen(
-              context,
-              chest,
-            );
-
-            controller.clear();
+            await _saveAndOpen(context, chest);
           } catch (error) {
             _showError(context, error);
           }

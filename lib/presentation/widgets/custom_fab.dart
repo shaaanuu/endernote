@@ -41,29 +41,51 @@ class CustomFAB extends StatefulWidget {
 class _CustomFABState extends State<CustomFAB> {
   final StorageService _storage = StorageService();
   final ValueNotifier<bool> _isDialOpen = ValueNotifier(false);
-  final TextEditingController _folderController = TextEditingController();
-  final TextEditingController _fileController = TextEditingController();
 
   @override
   void dispose() {
     _isDialOpen.dispose();
-    _folderController.dispose();
-    _fileController.dispose();
     super.dispose();
   }
 
-  Future<void> _createEntry({
-    required TextEditingController controller,
+  Future<void> _showEntryDialog({
     required bool isDirectory,
   }) async {
-    final name = controller.text.trim();
+    final icon =
+        isDirectory ? IconsaxLinear.folder : IconsaxLinear.document_text_1;
+
+    final label = isDirectory ? 'Folder' : 'Note';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return CustomDialog(
+          icon: icon,
+          label: label,
+          onCreate: (name) => _createEntry(
+            dialogContext,
+            name,
+            isDirectory: isDirectory,
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _createEntry(
+    BuildContext dialogContext,
+    String rawName, {
+    required bool isDirectory,
+  }) async {
+    final name = rawName.trim();
+    final directory = widget.directory;
 
     if (!_isValidName(name)) {
       _showMessage(context, 'Enter a valid name.');
       return;
     }
 
-    if (!widget.directory.isDirectory) {
+    if (!directory.isDirectory) {
       _showMessage(context, 'Cannot create an entry inside a file.');
       return;
     }
@@ -75,32 +97,24 @@ class _CustomFABState extends State<CustomFAB> {
               ? name
               : '$name.md';
 
-      final entries = await _storage.listDirectory(widget.directory.uri);
+      final entries = await _storage.listDirectory(directory.uri);
 
       if (entries.any((entry) => entry.name == entryName)) {
         throw StateError('An entry with this name already exists.');
       }
 
       if (isDirectory) {
-        await _storage.createDirectory(
-          widget.directory.uri,
-          entryName,
-        );
+        await _storage.createDirectory(directory.uri, entryName);
       } else {
-        await _storage.createFile(
-          widget.directory.uri,
-          entryName,
-        );
+        await _storage.createFile(directory.uri, entryName);
       }
 
-      if (!mounted) return;
+      if (!mounted || !dialogContext.mounted) return;
 
-      context.read<FileBloc>().add(
-            LoadFiles(widget.directory.uri),
-          );
+      context.read<FileBloc>().add(LoadFiles(directory.uri));
 
-      controller.clear();
-      Navigator.pop(context);
+      FocusScope.of(dialogContext).unfocus();
+      Navigator.pop(dialogContext);
     } catch (error) {
       if (mounted) {
         _showMessage(context, error.toString());
@@ -109,53 +123,39 @@ class _CustomFABState extends State<CustomFAB> {
   }
 
   SpeedDialChild _buildDialChild({
-    required TextEditingController controller,
     required IconData icon,
     required String label,
     required bool isDirectory,
   }) {
+    final colors = Theme.of(context).extension<EndernoteColors>();
+
     return SpeedDialChild(
       child: Icon(icon),
       label: label,
-      backgroundColor:
-          Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-      foregroundColor: Theme.of(context).extension<EndernoteColors>()?.clrText,
-      labelBackgroundColor:
-          Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (_) => CustomDialog(
-            controller: controller,
-            icon: icon,
-            label: label,
-            onCreate: () => _createEntry(
-              controller: controller,
-              isDirectory: isDirectory,
-            ),
-          ),
-        );
-      },
+      backgroundColor: colors?.clrSecondary,
+      foregroundColor: colors?.clrText,
+      labelBackgroundColor: colors?.clrSecondary,
+      onTap: () => _showEntryDialog(isDirectory: isDirectory),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<EndernoteColors>();
+
     return SpeedDial(
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadiusGeometry.circular(16),
       ),
-      overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
+      overlayColor: colors?.clrBase,
       openCloseDial: _isDialOpen,
       children: [
         _buildDialChild(
-          controller: _folderController,
           icon: IconsaxLinear.folder,
           label: 'Folder',
           isDirectory: true,
         ),
         _buildDialChild(
-          controller: _fileController,
           icon: IconsaxLinear.document_text_1,
           label: 'Note',
           isDirectory: false,
@@ -182,7 +182,6 @@ class CustomChestFAB extends StatefulWidget {
 
 class _CustomChestFABState extends State<CustomChestFAB> {
   final ValueNotifier<bool> _isDialOpen = ValueNotifier(false);
-  final TextEditingController _chestController = TextEditingController();
 
   Isar get isar => widget.isar;
   StorageService get storage => widget.storage;
@@ -190,7 +189,6 @@ class _CustomChestFABState extends State<CustomChestFAB> {
   @override
   void dispose() {
     _isDialOpen.dispose();
-    _chestController.dispose();
     super.dispose();
   }
 
@@ -240,8 +238,24 @@ class _CustomChestFABState extends State<CustomChestFAB> {
     }
   }
 
-  Future<void> _createChest() async {
-    final name = _chestController.text.trim();
+  Future<void> _showCreateChestDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return CustomDialog(
+          icon: IconsaxLinear.box,
+          label: 'Chest',
+          onCreate: (name) => _createChest(dialogContext, name),
+        );
+      },
+    );
+  }
+
+  Future<void> _createChest(
+    BuildContext dialogContext,
+    String rawName,
+  ) async {
+    final name = rawName.trim();
 
     if (!_isValidName(name)) {
       _showMessage(context, 'Enter a valid chest name.');
@@ -251,7 +265,7 @@ class _CustomChestFABState extends State<CustomChestFAB> {
     try {
       final parent = await storage.pickDirectory();
 
-      if (parent == null || !mounted) return;
+      if (parent == null || !mounted || !dialogContext.mounted) return;
 
       final entries = await storage.listDirectory(parent.uri);
 
@@ -259,16 +273,14 @@ class _CustomChestFABState extends State<CustomChestFAB> {
         throw StateError('A chest with this name already exists.');
       }
 
-      final chest = await storage.createDirectory(
-        parent.uri,
-        name,
-      );
+      final chest = await storage.createDirectory(parent.uri, name);
 
       await _saveChest(chest);
 
-      if (!mounted) return;
+      if (!mounted || !dialogContext.mounted) return;
 
-      _chestController.clear();
+      FocusScope.of(dialogContext).unfocus();
+      Navigator.pop(dialogContext);
       _openChest(chest);
     } catch (error) {
       if (mounted) {
@@ -282,25 +294,27 @@ class _CustomChestFABState extends State<CustomChestFAB> {
     required String label,
     required VoidCallback onTap,
   }) {
+    final colors = Theme.of(context).extension<EndernoteColors>();
+
     return SpeedDialChild(
       child: Icon(icon),
       label: label,
-      backgroundColor:
-          Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
-      foregroundColor: Theme.of(context).extension<EndernoteColors>()?.clrText,
-      labelBackgroundColor:
-          Theme.of(context).extension<EndernoteColors>()?.clrSecondary,
+      backgroundColor: colors?.clrSecondary,
+      foregroundColor: colors?.clrText,
+      labelBackgroundColor: colors?.clrSecondary,
       onTap: onTap,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).extension<EndernoteColors>();
+
     return SpeedDial(
       shape: RoundedSuperellipseBorder(
         borderRadius: BorderRadiusGeometry.circular(16),
       ),
-      overlayColor: Theme.of(context).extension<EndernoteColors>()?.clrBase,
+      overlayColor: colors?.clrBase,
       openCloseDial: _isDialOpen,
       children: [
         _buildDialChild(
@@ -311,19 +325,7 @@ class _CustomChestFABState extends State<CustomChestFAB> {
         _buildDialChild(
           icon: IconsaxLinear.box,
           label: 'New chest',
-          onTap: () {
-            _chestController.clear();
-
-            showDialog(
-              context: context,
-              builder: (_) => CustomDialog(
-                controller: _chestController,
-                icon: IconsaxLinear.box,
-                label: 'Chest',
-                onCreate: _createChest,
-              ),
-            );
-          },
+          onTap: _showCreateChestDialog,
         ),
       ],
       child: const Icon(IconsaxLinear.add),
