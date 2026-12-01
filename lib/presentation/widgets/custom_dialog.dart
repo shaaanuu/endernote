@@ -12,27 +12,15 @@ class CustomDialog extends StatefulWidget {
 
   final IconData icon;
   final String label;
-  final Future<void> Function(String name) onCreate;
+  final Future<bool> Function(String name) onCreate;
 
   @override
   State<CustomDialog> createState() => _CustomDialogState();
 }
 
 class _CustomDialogState extends State<CustomDialog> {
-  late final TextEditingController _controller;
+  String _name = '';
   bool _isCreating = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
 
   Future<void> _submit() async {
     if (_isCreating) return;
@@ -40,11 +28,24 @@ class _CustomDialogState extends State<CustomDialog> {
     setState(() => _isCreating = true);
 
     try {
-      await widget.onCreate(_controller.text);
-    } finally {
-      if (mounted) {
+      final created = await widget.onCreate(_name);
+
+      if (!mounted) return;
+
+      if (created) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        Navigator.of(context, rootNavigator: true).pop();
+      } else {
         setState(() => _isCreating = false);
       }
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+
+      setState(() => _isCreating = false);
     }
   }
 
@@ -62,9 +63,10 @@ class _CustomDialogState extends State<CustomDialog> {
           borderRadius: BorderRadius.circular(10),
         ),
         child: TextField(
-          controller: _controller,
           autofocus: true,
           textInputAction: TextInputAction.done,
+          onChanged: (value) => _name = value,
+          onSubmitted: (_) => _submit(),
           decoration: InputDecoration(
             hintText: '${widget.label} name',
             hintStyle: TextStyle(
@@ -76,17 +78,13 @@ class _CustomDialogState extends State<CustomDialog> {
             enabledBorder: InputBorder.none,
             contentPadding: const EdgeInsets.all(16),
           ),
-          onSubmitted: (_) => _submit(),
         ),
       ),
       actions: [
         TextButton(
           onPressed: _isCreating
               ? null
-              : () {
-                  FocusScope.of(context).unfocus();
-                  Navigator.pop(context);
-                },
+              : () => Navigator.of(context, rootNavigator: true).pop(),
           child: const Text('Cancel'),
         ),
         TextButton(

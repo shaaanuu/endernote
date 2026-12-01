@@ -10,6 +10,14 @@ import '../../theme/app_themes.dart';
 import '../../widgets/custom_dialog.dart';
 import '../../widgets/custom_fab.dart';
 
+bool _isValidName(String name) {
+  return name.isNotEmpty &&
+      name != '.' &&
+      name != '..' &&
+      !name.contains('/') &&
+      !name.contains(r'\');
+}
+
 class ScreenWelcome extends StatelessWidget {
   const ScreenWelcome({
     super.key,
@@ -112,11 +120,11 @@ class ScreenWelcome extends StatelessWidget {
                     ),
                     InkResponse(
                       radius: 20,
-                      child: const Icon(IconsaxLinear.more),
                       onTap: () => Navigator.pushNamed(
                         context,
                         '/chest-room',
                       ),
+                      child: const Icon(IconsaxLinear.more),
                     ),
                   ],
                 ),
@@ -274,24 +282,26 @@ class ScreenWelcome extends StatelessWidget {
     BuildContext context,
     StorageService storage,
   ) async {
+    StorageEntry? createdChest;
+
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => CustomDialog(
+      builder: (_) => CustomDialog(
         icon: IconsaxLinear.box,
         label: 'Chest',
         onCreate: (rawName) async {
           final name = rawName.trim();
 
-          if (name.isEmpty) {
+          if (!_isValidName(name)) {
             _showError(context, 'Enter a valid chest name.');
-            return;
+            return false;
           }
 
           try {
             final parent = await storage.pickDirectory();
 
-            if (parent == null || !context.mounted || !dialogContext.mounted) {
-              return;
+            if (parent == null || !context.mounted) {
+              return false;
             }
 
             final entries = await storage.listDirectory(parent.uri);
@@ -307,21 +317,26 @@ class ScreenWelcome extends StatelessWidget {
               name,
             );
 
-            if (!context.mounted || !dialogContext.mounted) return;
+            if (!context.mounted) return false;
 
-            await _saveAndOpen(context, chest);
+            await _saveChest(chest);
+
+            createdChest = chest;
+            return true;
           } catch (error) {
             _showError(context, error);
+            return false;
           }
         },
       ),
     );
+
+    if (!context.mounted || createdChest == null) return;
+
+    _openChest(context, createdChest!);
   }
 
-  Future<void> _saveAndOpen(
-    BuildContext context,
-    StorageEntry chest,
-  ) async {
+  Future<void> _saveChest(StorageEntry chest) async {
     await isar.writeTxn(() async {
       await isar.chestRecords.put(
         ChestRecord(
@@ -330,9 +345,23 @@ class ScreenWelcome extends StatelessWidget {
         ),
       );
     });
+  }
+
+  Future<void> _saveAndOpen(
+    BuildContext context,
+    StorageEntry chest,
+  ) async {
+    await _saveChest(chest);
 
     if (!context.mounted) return;
 
+    _openChest(context, chest);
+  }
+
+  void _openChest(
+    BuildContext context,
+    StorageEntry chest,
+  ) {
     Navigator.pushNamedAndRemoveUntil(
       context,
       '/chest-view',

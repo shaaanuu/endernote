@@ -21,6 +21,8 @@ bool _isValidName(String name) {
 }
 
 void _showMessage(BuildContext context, String message) {
+  if (!context.mounted) return;
+
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(message)),
   );
@@ -58,22 +60,18 @@ class _CustomFABState extends State<CustomFAB> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
-        return CustomDialog(
-          icon: icon,
-          label: label,
-          onCreate: (name) => _createEntry(
-            dialogContext,
-            name,
-            isDirectory: isDirectory,
-          ),
-        );
-      },
+      builder: (_) => CustomDialog(
+        icon: icon,
+        label: label,
+        onCreate: (name) => _createEntry(
+          name,
+          isDirectory: isDirectory,
+        ),
+      ),
     );
   }
 
-  Future<void> _createEntry(
-    BuildContext dialogContext,
+  Future<bool> _createEntry(
     String rawName, {
     required bool isDirectory,
   }) async {
@@ -82,12 +80,12 @@ class _CustomFABState extends State<CustomFAB> {
 
     if (!_isValidName(name)) {
       _showMessage(context, 'Enter a valid name.');
-      return;
+      return false;
     }
 
     if (!directory.isDirectory) {
       _showMessage(context, 'Cannot create an entry inside a file.');
-      return;
+      return false;
     }
 
     try {
@@ -108,18 +106,22 @@ class _CustomFABState extends State<CustomFAB> {
       } else {
         await _storage.createFile(directory.uri, entryName);
       }
-
-      if (!mounted || !dialogContext.mounted) return;
-
-      context.read<FileBloc>().add(LoadFiles(directory.uri));
-
-      FocusScope.of(dialogContext).unfocus();
-      Navigator.pop(dialogContext);
     } catch (error) {
-      if (mounted) {
+      _showMessage(context, error.toString());
+      return false;
+    }
+
+    if (mounted) {
+      try {
+        context.read<FileBloc>().add(
+              LoadFiles(directory.uri),
+            );
+      } catch (error) {
         _showMessage(context, error.toString());
       }
     }
+
+    return true;
   }
 
   SpeedDialChild _buildDialChild({
@@ -232,40 +234,42 @@ class _CustomChestFABState extends State<CustomChestFAB> {
 
       _openChest(entry);
     } catch (error) {
-      if (mounted) {
-        _showMessage(context, error.toString());
-      }
+      _showMessage(context, error.toString());
     }
   }
 
   Future<void> _showCreateChestDialog() async {
+    StorageEntry? createdChest;
+
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) {
-        return CustomDialog(
-          icon: IconsaxLinear.box,
-          label: 'Chest',
-          onCreate: (name) => _createChest(dialogContext, name),
-        );
-      },
+      builder: (_) => CustomDialog(
+        icon: IconsaxLinear.box,
+        label: 'Chest',
+        onCreate: (name) async {
+          createdChest = await _createChest(name);
+          return createdChest != null;
+        },
+      ),
     );
+
+    if (!mounted || createdChest == null) return;
+
+    _openChest(createdChest!);
   }
 
-  Future<void> _createChest(
-    BuildContext dialogContext,
-    String rawName,
-  ) async {
+  Future<StorageEntry?> _createChest(String rawName) async {
     final name = rawName.trim();
 
     if (!_isValidName(name)) {
-      _showMessage(context, 'Enter a valid chest name.');
-      return;
+      _showMessage(context, 'Enter a valid name.');
+      return null;
     }
 
     try {
       final parent = await storage.pickDirectory();
 
-      if (parent == null || !mounted || !dialogContext.mounted) return;
+      if (parent == null || !mounted) return null;
 
       final entries = await storage.listDirectory(parent.uri);
 
@@ -275,17 +279,14 @@ class _CustomChestFABState extends State<CustomChestFAB> {
 
       final chest = await storage.createDirectory(parent.uri, name);
 
+      if (!mounted) return null;
+
       await _saveChest(chest);
 
-      if (!mounted || !dialogContext.mounted) return;
-
-      FocusScope.of(dialogContext).unfocus();
-      Navigator.pop(dialogContext);
-      _openChest(chest);
+      return mounted ? chest : null;
     } catch (error) {
-      if (mounted) {
-        _showMessage(context, error.toString());
-      }
+      _showMessage(context, error.toString());
+      return null;
     }
   }
 
